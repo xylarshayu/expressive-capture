@@ -391,6 +391,7 @@ kbd {
 .settings-card small { color: #929189; }
 
 .dialog-actions { margin-top: 22px; }
+.dialog-actions .quit-button { margin-right: auto; }
 
 @media (max-width: 720px) {
   .capture-shell { padding-top: 16px; }

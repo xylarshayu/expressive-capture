@@ -647,6 +647,15 @@ fn hide_capture_window(app: AppHandle) -> Result<(), String> {
         .map_err(|error| command_error(format!("cannot hide capture window: {error}")))
 }
 
+// The window is always on top, has no taskbar entry and hides on close, so this
+// is the explicit way to end the process. Unsaved Markdown stays in WebView
+// local storage and staged attachments stay on disk for the next launch.
+#[cfg(feature = "desktop")]
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 fn configure_capture_root(root: String, state: State<'_, CaptureState>) -> Result<String, String> {
@@ -1441,7 +1450,8 @@ pub fn run() {
             abort_capture,
             get_runtime_status,
             retry_copy,
-            hide_capture_window
+            hide_capture_window,
+            quit_app
         ])
         .run(tauri::generate_context!())
         .expect("error while running Expressive Capture");
