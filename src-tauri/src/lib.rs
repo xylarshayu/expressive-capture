@@ -1293,6 +1293,41 @@ fn retry_copy(path: String, state: State<'_, CaptureState>) -> Result<RetryCopyR
     })
 }
 
+// Forget a committed-but-not-copied path without copying it. The capture stays on
+// disk untouched. Its session was consumed when it was published, so clearing the
+// marker cannot cause the same draft to be written a second time.
+#[cfg(feature = "desktop")]
+fn clear_pending_copy(state: &CaptureState, path: &str) -> Result<(), String> {
+    {
+        let mut pending = state
+            .pending_copy_path
+            .lock()
+            .map_err(|_| command_error("capture state lock poisoned"))?;
+        if pending.as_deref() != Some(path) {
+            return Err(command_error(
+                "path was not committed by this application session",
+            ));
+        }
+        *pending = None;
+    }
+    if let Err(error) = persist_preferences(state) {
+        // Keep memory and the persisted file in agreement: the marker stays until
+        // its removal is durable.
+        *state
+            .pending_copy_path
+            .lock()
+            .map_err(|_| command_error("capture state lock poisoned"))? = Some(path.to_owned());
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "desktop")]
+#[tauri::command]
+fn dismiss_pending_copy(path: String, state: State<'_, CaptureState>) -> Result<(), String> {
+    clear_pending_copy(&state, &path)
+}
+
 #[cfg(feature = "desktop")]
 fn shortcut_for(hotkey: &str) -> Option<Shortcut> {
     let modifiers = match hotkey {
@@ -1450,6 +1485,7 @@ pub fn run() {
             abort_capture,
             get_runtime_status,
             retry_copy,
+            dismiss_pending_copy,
             hide_capture_window,
             quit_app
         ])
@@ -1714,6 +1750,80 @@ mod tests {
             );
         }
         assert!(validate_svg_preview(external_excalidraw_fonts).is_err());
+    }
+
+    #[cfg(feature = "desktop")]
+    fn state_with_pending_copy(config_path: PathBuf, root: PathBuf, pending: &str) -> CaptureState {
+        CaptureState {
+            root: Mutex::new(Some(root)),
+            pending_copy_path: Mutex::new(Some(pending.to_owned())),
+            config_path,
+            ..Default::default()
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn dismissing_a_pending_copy_clears_memory_and_preferences_and_keeps_the_capture() {
+        let temp = tempdir().unwrap();
+        let root =
+            prepare_capture_storage(&temp.path().join("captures").to_string_lossy()).unwrap();
+        let capture = root.join("1-capture-0123abcd");
+        fs::create_dir(&capture).unwrap();
+        let document = capture.join("1-capture-0123abcd.md");
+        fs::write(&document, b"# Saved").unwrap();
+        let pending = native_path(&document);
+        let config_path = temp.path().join("preferences.json");
+        let state = state_with_pending_copy(config_path.clone(), root, &pending);
+        persist_preferences(&state).unwrap();
+        assert_eq!(
+            read_persisted_config(&config_path)
+                .unwrap()
+                .pending_copy_path
+                .as_deref(),
+            Some(pending.as_str())
+        );
+
+        clear_pending_copy(&state, &pending).unwrap();
+
+        assert!(state.pending_copy_path.lock().unwrap().is_none());
+        assert!(read_persisted_config(&config_path)
+            .unwrap()
+            .pending_copy_path
+            .is_none());
+        assert_eq!(fs::read(&document).unwrap(), b"# Saved");
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn dismissing_refuses_a_path_that_is_not_pending() {
+        let temp = tempdir().unwrap();
+        let root =
+            prepare_capture_storage(&temp.path().join("captures").to_string_lossy()).unwrap();
+        let state = state_with_pending_copy(temp.path().join("preferences.json"), root, "/a.md");
+        assert!(clear_pending_copy(&state, "/b.md").is_err());
+        assert_eq!(
+            state.pending_copy_path.lock().unwrap().as_deref(),
+            Some("/a.md")
+        );
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn dismissing_keeps_the_pending_copy_when_preferences_cannot_be_written() {
+        let temp = tempdir().unwrap();
+        let root =
+            prepare_capture_storage(&temp.path().join("captures").to_string_lossy()).unwrap();
+        let unwritable = temp
+            .path()
+            .join("missing-directory")
+            .join("preferences.json");
+        let state = state_with_pending_copy(unwritable, root, "/a.md");
+        assert!(clear_pending_copy(&state, "/a.md").is_err());
+        assert_eq!(
+            state.pending_copy_path.lock().unwrap().as_deref(),
+            Some("/a.md")
+        );
     }
 
     #[test]

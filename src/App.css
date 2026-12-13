@@ -330,6 +330,7 @@ kbd {
   background: #11110f;
 }
 
+.retry-card .quiet-button { margin-left: 6px; }
 .diagram-toolbar .quiet-button { padding: 5px 8px; }
 
 .modal-backdrop {

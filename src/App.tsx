@@ -415,6 +415,26 @@ function App() {
     }
   }
 
+  async function continueWithoutCopying() {
+    if (!pendingCopyPath || busy || !beginCaptureOperation()) return;
+    const savedPath = pendingCopyPath;
+    setBusy(true);
+    try {
+      await native.dismissPendingCopy(savedPath);
+      // The committed draft is cleared, not saved again; the next save is a new capture.
+      resetAfterCommit();
+      setRecoveryBlocked(false);
+      setStatus("ready");
+      setMessage(`Capture stays saved at ${savedPath}, not copied. Started a fresh capture.`);
+      setError(null);
+    } catch (cause) {
+      setError(`Could not clear the pending copy. Your saved capture remains at ${savedPath}. ${String(cause)}`);
+    } finally {
+      setBusy(false);
+      endCaptureOperation();
+    }
+  }
+
   async function save(archive: boolean) {
     if (!runtimeResolved) {
       setMessage("Capture is still restoring its previous state. Try again in a moment.");
@@ -422,7 +442,7 @@ function App() {
     }
     if (busy || saveInFlight.current || !beginCaptureOperation()) return;
     if (pendingCopyPath) {
-      setMessage("This capture is already saved; use Retry copy instead of saving it again.");
+      setMessage("This capture is already saved; use Retry copy, or Continue without copying to start a new one.");
       endCaptureOperation();
       return;
     }
@@ -493,7 +513,7 @@ function App() {
       </section>
 
       {error && <section className="error-card" role="alert"><strong>Needs attention</strong><p>{error}</p><button onClick={() => setError(null)}>Dismiss <kbd>Esc</kbd></button></section>}
-      {pendingCopyPath && <section className="error-card retry-card" role="status"><strong>Saved, not copied</strong><p>Committed at <code>{pendingCopyPath}</code>. Copy it without saving again.</p><button className="primary-button" disabled={busy} onClick={() => void retryCopy()}>Retry copy</button></section>}
+      {pendingCopyPath && <section className="error-card retry-card" role="status"><strong>Saved, not copied</strong><p>Committed at <code>{pendingCopyPath}</code>. Copy it without saving again.</p><button className="primary-button" disabled={busy} onClick={() => void retryCopy()}>Retry copy</button><button className="quiet-button" disabled={busy} onClick={() => void continueWithoutCopying()}>Continue without copying</button></section>}
       <p className="capture-message" aria-live="polite">{message}</p>
 
       {activeDiagram ? <section className="diagram-workspace" aria-label="Embedded diagram editor">
