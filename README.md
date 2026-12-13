@@ -1,6 +1,6 @@
 # Expressive Capture
 
-A keyboard-first desktop scratchpad for writing prompts. Press a global shortcut, write Markdown, paste screenshots, draw a diagram, and save. You get one portable folder (or ZIP) and its path on the clipboard, ready to hand to a coding agent or a person.
+A keyboard-first desktop scratchpad for writing prompts. Press a global shortcut, write Markdown, paste screenshots, draw a diagram, and save. You get one portable folder (or ZIP) and, on Windows, the path to it on the clipboard, ready to hand to a coding agent or a person.
 
 Built with Tauri 2: a Rust core that owns every file write, and a React, CodeMirror 6 and Excalidraw front end. Offline only, no telemetry.
 
@@ -15,9 +15,9 @@ Built with Tauri 2: a Rust core that owns every file write, and a React, CodeMir
 ## What you get
 
 - **Markdown is the document.** The editor shows the source as you type it and styles it in place. What you save is a plain `.md` file that reads fine in any editor or viewer.
-- **Pasted screenshots.** Paste a PNG, JPEG or WebP from the clipboard. The Rust core decodes it, enforces size limits (50 MiB, 24 megapixels), re-encodes it to PNG and links it with a relative path. Pasted bytes never reach disk as they arrived.
+- **Pasted screenshots.** Paste a PNG, JPEG or WebP from the clipboard (GIF is refused). The Rust core decodes it, enforces size limits (50 MiB, 24 megapixels), re-encodes it to PNG and links it with a relative path. Pasted bytes never reach disk as they arrived.
 - **Editable diagrams.** Type ` ```diagram ` and press Enter to open Excalidraw. Each diagram is saved twice: the editable `.excalidraw` source and an SVG preview, so it displays in any Markdown viewer and can be reopened for editing here.
-- **One folder out.** Save writes the Markdown file and an `attachments/` folder. ZIP archives the same folder and verifies the archive before reporting success. On Windows the native path is then copied to the clipboard.
+- **One folder out.** Save writes the Markdown file and an `attachments/` folder. ZIP archives the same folder and verifies the archive before reporting success. On Windows, Save then copies the Markdown file's path to the clipboard, and ZIP copies the archive's path.
 - **A summon key.** `Ctrl+Alt+X` shows and focuses the window while the app is running, with `Ctrl+Alt+Shift+X` as the fallback when the first choice is taken.
 
 <table>
@@ -53,7 +53,7 @@ The Markdown links its attachments with relative, forward-slash paths, so the fo
 ## How it works
 
 - **The web view asks, Rust decides.** The UI can call a small set of capture commands. It has no general filesystem, shell or network access: the Tauri capability grants `core:default` only, and the content security policy allows no remote origin.
-- **Saves are atomic.** Attachments are staged in a hidden folder under the output root. On save, Rust builds a temporary capture folder, validates every attachment reference in the Markdown, syncs files and directories to disk, and renames the folder into place as the last step. A failure rolls back and leaves the draft retryable. Every capture gets its own folder name: the Unix time, a slug of the title and eight random hex characters.
+- **Saves are atomic.** Attachments are staged in a hidden folder under the output root. On save, Rust builds a temporary capture folder, validates every attachment reference in the Markdown, syncs every file to disk (and, on macOS and Linux, the directories too), and renames the folder into place as the last step. A failure before that rename rolls back and leaves the draft retryable. Every capture gets its own folder name: the Unix time, a slug of the title and eight random hex characters.
 - **Paths fail closed.** Staging and output paths must resolve to direct children of the chosen root. Symlinks, parent traversal and unexpected entries are refused, not skipped.
 - **Clipboard failure is not data loss.** If the copy fails after the folder is committed, the app keeps the committed path, says so, and offers a retry. It does not write a second capture.
 - **Drafts survive a restart.** Unsaved Markdown is kept in the web view's local storage and reconnected to its staged attachments on the next launch. If the attachments are gone the text still comes back, with a warning, and saving is blocked until the broken references are removed.
@@ -64,9 +64,9 @@ More in [architecture](docs/architecture.md) and the [threat model](docs/threat-
 
 This is a pre-release MVP. There are no published installers yet.
 
-- **Windows 11 is the first target.** CI builds the full desktop app on Windows and runs the unit tests there. The interactive behaviour (global shortcut, clipboard, focus, installer) is covered by a [manual smoke-test checklist](docs/windows-smoke-test.md), not by automation.
-- **macOS and Linux are experimental.** The app builds and runs, and the capture format is the same everywhere, but copying the saved path to the clipboard is implemented for Windows only. On the other platforms the first save writes the folder, reports "Saved, not copied", and the app then refuses to save again. Treat them as development targets, not as something to use. See [platform support](docs/platform-support.md).
-- **Esc does not hide the window yet.** The capability file does not grant the window-hide permission, so the call is refused and the app shows an error. Seen on macOS; the capability file is the same on every platform.
+- **Windows 11 is the first target.** CI compiles the full desktop feature set on Windows and runs the unit tests there. The interactive behaviour (global shortcut, clipboard, focus, installer) is covered by a [manual smoke-test checklist](docs/windows-smoke-test.md), not by automation.
+- **macOS and Linux are experimental.** The app builds and runs, and the capture format is the same everywhere, but copying the saved path to the clipboard is implemented for Windows only. On the other platforms the first save writes the folder, reports "Saved, not copied", and the app then refuses to save again, even after a restart, until that saved file is moved or deleted. Treat them as development targets, not as something to use. See [platform support](docs/platform-support.md).
+- **The window cannot hide itself yet.** The capability file does not grant the window-hide permission, so every hide is refused and the app shows an error. That covers Esc, which the footer in the screenshots still advertises, and the automatic hide after a successful save. Seen on macOS; the capability file is the same on every platform.
 - **Dark theme only.** No tray icon, launch at login, or free-form shortcut recorder yet.
 - **Not a security boundary for what you paste elsewhere.** Captures are plain files, not encrypted. Once another program has the path, the app's protections end.
 - **SVG previews are filtered, not sanitized.** The check on exported diagram previews is a short denylist kept as defence in depth. The real protections are that the app only ever shows a preview as an image and that the content security policy blocks script. Open a preview from an untrusted capture with the same care as any SVG.
@@ -80,7 +80,8 @@ You need Node.js, npm, Rust, and the platform's [Tauri prerequisites](https://v2
 npm install
 npm run tauri dev     # run the desktop app
 npm run test          # front-end unit tests (Vitest)
-cargo test --locked --manifest-path src-tauri/Cargo.toml   # Rust unit tests
+cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --lib   # Rust core only, no Tauri prerequisites
+npm run build && cargo test --locked --manifest-path src-tauri/Cargo.toml             # full desktop build with tests, as CI does on Windows
 ```
 
 The web UI and the pure contracts can be developed from WSL with `npm run dev`. The desktop shell, global shortcut and clipboard have to be exercised with the Windows toolchain.
