@@ -33,7 +33,7 @@ Built with Tauri 2: a Rust core that owns every write to the capture folder, and
 
 ## What a capture looks like on disk
 
-This is the folder the app wrote for the draft in the screenshots:
+This is a folder the app wrote for that brief. It comes from an earlier take than the diagram screenshots, so the diagram id differs:
 
 ```text
 1797168319-make-export-retries-idempotent-82a322ab/
