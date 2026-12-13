@@ -259,9 +259,26 @@ fn copy_native_path(path: &Path) -> bool {
     clipboard_win::set_clipboard_string(&native_path(path)).is_ok()
 }
 
+// One clipboard handle lives for the whole process. On X11 the owning process
+// serves the clipboard contents, so a handle dropped after each copy could take
+// the copied path with it.
 #[cfg(all(feature = "desktop", not(target_os = "windows")))]
-fn copy_native_path(_: &Path) -> bool {
-    false
+fn copy_native_path(path: &Path) -> bool {
+    static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+    let Ok(mut clipboard) = CLIPBOARD.lock() else {
+        return false;
+    };
+    if clipboard.is_none() {
+        *clipboard = arboard::Clipboard::new().ok();
+    }
+    let copied = clipboard
+        .as_mut()
+        .is_some_and(|handle| handle.set_text(native_path(path)).is_ok());
+    if !copied {
+        // Open a fresh handle on the next attempt, so Retry copy can recover.
+        *clipboard = None;
+    }
+    copied
 }
 
 fn prepare_capture_root(path: &str) -> Result<PathBuf, String> {
