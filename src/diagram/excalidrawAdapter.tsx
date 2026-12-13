@@ -6,7 +6,7 @@ import type {
   DiagramScene,
   DiagramStorage,
 } from "./types";
-import { stripExcalidrawFontStyles } from "./svgPreview";
+import { addGenericFontFallbacks, stripExcalidrawFontStyles } from "./svgPreview";
 
 type ExcalidrawModule = {
   Excalidraw: ComponentType<Record<string, unknown>>;
@@ -33,6 +33,9 @@ interface ExcalidrawApi {
  */
 let excalidrawModule: Promise<ExcalidrawModule> | undefined;
 export function loadExcalidraw(): Promise<ExcalidrawModule> {
+  // Excalidraw resolves its fonts against this path, defaulting to a CDN that the
+  // content security policy blocks. The build serves them from the app's origin.
+  window.EXCALIDRAW_ASSET_PATH = "/";
   excalidrawModule ??= import("@excalidraw/excalidraw") as Promise<ExcalidrawModule>;
   return excalidrawModule;
 }
@@ -116,7 +119,7 @@ export function DiagramCanvas({
             scene.files ?? {},
             "local",
           ),
-          svg: stripExcalidrawFontStyles(svg.outerHTML),
+          svg: addGenericFontFallbacks(stripExcalidrawFontStyles(svg.outerHTML)),
         };
         await storage.saveDraft(artifact);
         return artifact;

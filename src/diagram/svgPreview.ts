@@ -11,3 +11,22 @@ const EXCALIDRAW_FONT_STYLE =
 export function stripExcalidrawFontStyles(svg: string): string {
   return svg.replace(EXCALIDRAW_FONT_STYLE, "");
 }
+
+const FONT_FAMILY_ATTRIBUTE = /\bfont-family=(?:"([^"]*)"|'([^']*)')/g;
+const GENERIC_FAMILY = /(?:^|,)\s*(?:sans-serif|serif|monospace|cursive|fantasy|system-ui)\s*(?:,|$)/i;
+
+/**
+ * With the font stylesheet removed, a viewer has no Virgil or Cascadia and
+ * would draw diagram text in its default face, usually a serif. Append a
+ * generic family to each text node instead of embedding fonts, so the saved
+ * preview stays small and self-contained.
+ */
+export function addGenericFontFallbacks(svg: string): string {
+  return svg.replace(FONT_FAMILY_ATTRIBUTE, (match, doubleQuoted: string | undefined, singleQuoted: string | undefined) => {
+    const families = doubleQuoted ?? singleQuoted ?? "";
+    if (GENERIC_FAMILY.test(families)) return match;
+    const generic = /^\s*["']?cascadia\b/i.test(families) ? "monospace" : "sans-serif";
+    const quote = doubleQuoted === undefined ? "'" : '"';
+    return `font-family=${quote}${families}, ${generic}${quote}`;
+  });
+}
