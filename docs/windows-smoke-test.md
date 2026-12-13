@@ -16,6 +16,10 @@ installation method, output volume, and pass/fail evidence.
       shortcut is available.
 - [ ] Switch between `Ctrl+Alt+X` and `Ctrl+Alt+Shift+X` in Settings. Confirm the old shortcut stops
       summoning the app, the new one works, and the choice survives a process restart.
+- [ ] With an empty draft, click the native window close button. Confirm the window hides, no capture
+      folder is created, and `Ctrl+Alt+X` brings it back.
+- [ ] Type some text and paste an image, open Settings, and choose **Quit app**. Confirm the process
+      exits (it is gone from Task Manager). Launch again and confirm the text and the image come back.
 - [ ] Confirm the app does not claim tray or launch-at-login behavior; both are currently absent.
 
 ## Plain capture and clipboard
@@ -23,21 +27,28 @@ installation method, output volume, and pass/fail evidence.
 - [ ] Save a text capture with the button. Confirm exactly one folder is created, its same-basename
       Markdown file is at the root, `attachments/` exists, and the clipboard contains the native
       Markdown path without a `\\?\` prefix.
+- [ ] Confirm the window hides after that save, without an error, and that `Ctrl+Alt+X` brings back
+      an empty draft.
 - [ ] Repeat with `Ctrl+Enter` and confirm one keypress creates exactly one capture.
 - [ ] Close a non-empty capture with the native window close button. Confirm it follows **Save + copy**
       and hides only after success.
 - [ ] Force or simulate clipboard contention after commit. Confirm the folder remains saved, the window
       shows **Saved, not copied**, and **Retry copy** copies the same path without creating another folder.
+- [ ] Reach **Saved, not copied** again and choose **Continue without copying**. Confirm the saved folder
+      is unchanged, no second folder appears, the editor holds a fresh draft, and the next save creates
+      a new folder. Restart the app and confirm **Saved, not copied** does not come back.
 
 ## Images and diagrams
 
 - [ ] Paste PNG, JPEG/JPG, and WebP images at both an empty caret and over selected text. Confirm each
       link is inserted at that location, each stored attachment is PNG, and its Markdown path uses
       forward slashes relative to the document.
-- [ ] Paste a GIF and an unreadable `image/*` clipboard item. Confirm each is rejected visibly without
-      corrupting the editor or silently adding an attachment.
+- [ ] Paste a GIF, a BMP, and an unreadable `image/*` clipboard item. Confirm each is rejected visibly
+      without corrupting the editor or silently adding an attachment, and that the BMP refusal names
+      PNG, JPEG, and WebP.
 - [ ] Type an exact opening-line ` ```diagram` and press Enter. Draw, return to Markdown, confirm the SVG
-      preview, reopen it, edit it, and save.
+      preview, reopen it, edit it, and save. Confirm the editor draws text in Excalidraw's hand-drawn
+      font, and the saved preview in a sans-serif face, not a serif one.
 - [ ] Open the saved `.excalidraw` sidecar in Excalidraw and the SVG in a normal browser/image viewer.
       Confirm both match the final drawing and no embedded image/library dependency is missing.
 

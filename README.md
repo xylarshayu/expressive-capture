@@ -1,6 +1,6 @@
 # Expressive Capture
 
-A keyboard-first desktop scratchpad for writing prompts. Press a global shortcut, write Markdown, paste screenshots, draw a diagram, and save. You get one portable folder (plus a ZIP if you ask for one) and, on Windows, the path to it on the clipboard, ready to hand to a coding agent or a person.
+A keyboard-first desktop scratchpad for writing prompts. Press a global shortcut, write Markdown, paste screenshots, draw a diagram, and save. You get one portable folder (plus a ZIP if you ask for one) and the path to it on the clipboard, ready to hand to a coding agent or a person.
 
 Built with Tauri 2: a Rust core that owns every write to the capture folder, and a React, CodeMirror 6 and Excalidraw front end. Offline only, no telemetry.
 
@@ -17,7 +17,7 @@ Built with Tauri 2: a Rust core that owns every write to the capture folder, and
 - **Markdown is the document.** The editor shows the source as you type it and styles it in place. What you save is a plain `.md` file that reads fine in any editor or viewer.
 - **Pasted screenshots.** Paste an image from the clipboard: PNG, JPEG, WebP, BMP or ICO (GIF is refused). The Rust core decodes it, enforces size limits (50 MiB, 24 megapixels), re-encodes it to PNG and links it with a relative path. Pasted bytes never reach disk as they arrived.
 - **Editable diagrams.** Type ` ```diagram ` and press Enter to open Excalidraw. Each diagram is saved twice: the editable `.excalidraw` source and an SVG preview, so it displays in any Markdown viewer and can be reopened for editing here.
-- **One folder out.** Save writes the Markdown file and an `attachments/` folder. ZIP writes the same folder plus an archive next to it, and verifies the archive before reporting success. On Windows, Save then copies the Markdown file's path to the clipboard, and ZIP copies the archive's path.
+- **One folder out.** Save writes the Markdown file and an `attachments/` folder. ZIP writes the same folder plus an archive next to it, and verifies the archive before reporting success. Save then copies the Markdown file's path to the clipboard, and ZIP copies the archive's path.
 - **A summon key.** `Ctrl+Alt+X` shows and focuses the window while the app is running, with `Ctrl+Alt+Shift+X` as the fallback when the first choice is taken.
 
 <table>
@@ -65,10 +65,10 @@ More in [architecture](docs/architecture.md) and the [threat model](docs/threat-
 
 This is a pre-release MVP. There are no published installers yet. Everything in the screenshots ran for real: writing, pasting an image, drawing a diagram, saving the folder. The limits below are what stands between that and daily use, biggest first.
 
-- **The window cannot be hidden or closed yet.** The capability file does not grant the window-hide permission, so every hide is refused and the app shows an error. That covers Esc, which the footer in the screenshots still advertises, and the automatic hide after a successful save. The window also stays on top with no taskbar entry and no tray icon, and its close button does not close it: it saves a non-empty draft as a capture and tries to hide an empty one. The hide failure was seen on macOS. The rest is read from the code, which is the same on every platform, and on Windows it shows no way to quit short of ending the process.
-- **Path copy is Windows only.** On macOS and Linux the first save writes the folder, reports "Saved, not copied", and the app then refuses to save again, even after a restart, until that saved file is moved or deleted.
+- **Hiding and quitting are fixed in the code but not yet run.** Esc, the hide after a save and the close button now hide the window through a native command, so the capability still grants `core:default` only. The window stays on top with no taskbar entry and no tray icon, so the way to exit is **Quit app** in Settings. The close button saves a non-empty draft as a capture and hides an empty one; it never quits. No test covers the window itself, and none of this has been run on Windows or macOS yet.
+- **Path copy on macOS and Linux is new and unverified.** Both now copy the path as Windows does, through the `arboard` crate (X11 on Linux, so Wayland depends on XWayland). Neither has been run. If a copy fails on any platform, the capture stays saved and the app offers **Retry copy** or **Continue without copying**, which starts a fresh draft without saving the old one again.
 - **Windows 11 is the first target.** CI compiles the full desktop feature set on Windows and runs the unit tests there. The interactive behaviour (global shortcut, clipboard, focus, installer) is covered by a [manual smoke-test checklist](docs/windows-smoke-test.md), not by automation.
-- **macOS and Linux are development targets.** The app runs on macOS, where the screenshots come from. The Linux desktop build is untested. The capture format is the same everywhere. See [platform support](docs/platform-support.md).
+- **macOS and Linux are development targets.** The app runs on macOS, where the screenshots come from. The Linux desktop build is untested: CI builds the desktop app on Windows only. The capture format is the same everywhere. See [platform support](docs/platform-support.md).
 - **Plain diagrams only.** No images or shape libraries inside a diagram, and diagram text is drawn in a fallback font, not Excalidraw's hand-drawn one, as the screenshots show.
 - **Dark theme only.** No launch at login or free-form shortcut recorder yet.
 - **SVG previews are filtered, not sanitized.** The check on exported diagram previews is a short denylist kept as defence in depth. The real protections are that the app only ever shows a preview as an image and that the content security policy blocks script. Open a preview from an untrusted capture with the same care as any SVG.
