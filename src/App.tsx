@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { isTauriRuntime, native, type CaptureSession, type RuntimeStatus } from "./bridge/native";
 import { hasAttachmentReferences, imageMarkdown, titleFromMarkdown } from "./capture/markdown";
@@ -351,7 +350,7 @@ function App() {
 
   async function hideDraft() {
     if (isTauriRuntime()) {
-      await getCurrentWindow().hide().catch((cause: unknown) => setError(`Could not hide capture: ${String(cause)}`));
+      await native.hideCaptureWindow().catch((cause: unknown) => setError(`Could not hide capture: ${String(cause)}`));
     }
   }
 

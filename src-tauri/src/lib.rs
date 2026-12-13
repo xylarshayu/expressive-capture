@@ -633,6 +633,20 @@ fn show_capture_window(app: &AppHandle) {
     }
 }
 
+// The capability grants `core:default`, which does not include window hiding.
+// Hiding goes through this command so the web view never controls the window
+// directly.
+#[cfg(feature = "desktop")]
+#[tauri::command]
+fn hide_capture_window(app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| command_error("capture window is not available"))?;
+    window
+        .hide()
+        .map_err(|error| command_error(format!("cannot hide capture window: {error}")))
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 fn configure_capture_root(root: String, state: State<'_, CaptureState>) -> Result<String, String> {
@@ -1426,7 +1440,8 @@ pub fn run() {
             finalize_capture,
             abort_capture,
             get_runtime_status,
-            retry_copy
+            retry_copy,
+            hide_capture_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running Expressive Capture");

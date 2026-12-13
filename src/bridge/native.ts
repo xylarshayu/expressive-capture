@@ -39,6 +39,7 @@ export const native = {
   finalizeCapture: (sessionId: string, markdown: string, title: string, archive: boolean) =>
     command<FinalizedCapture>("finalize_capture", { sessionId, markdown, title, archive }),
   retryCopy: (path: string) => command<{ copiedPath: string; clipboardCopied: boolean }>("retry_copy", { path }),
+  hideCaptureWindow: () => command<void>("hide_capture_window"),
 };
 
 export function isTauriRuntime(): boolean {
