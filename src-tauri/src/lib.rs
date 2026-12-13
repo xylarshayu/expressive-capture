@@ -1154,7 +1154,6 @@ fn finalize_capture(
                 )));
             }
         }
-        sync_directory(&root)?;
         Ok(())
     })();
     if result.is_err() {
@@ -1169,6 +1168,11 @@ fn finalize_capture(
         let _ = persist_preferences(&state);
     }
     result?;
+    // The capture is published and every file in it was synced before the rename.
+    // Failing here would report an error for a capture that exists, drop its
+    // journal entry, and leave a retry that cannot publish again, so syncing the
+    // root's entry for the new folder is best effort.
+    let _ = sync_directory(&root);
     state
         .sessions
         .lock()
