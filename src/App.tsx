@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { isTauriRuntime, native, type CaptureSession, type RuntimeStatus } from "./bridge/native";
 import { hasAttachmentReferences, imageMarkdown, titleFromMarkdown } from "./capture/markdown";
@@ -121,15 +120,19 @@ function App() {
     }
   }, [markdown, recoveryBlocked]);
 
+  function persistDraft(text: string, sessionId: string | undefined) {
+    if (isSemanticallyEmptyCapture(text) && !sessionId) {
+      clearDraft();
+      return;
+    }
+    saveDraft({ markdown: text, showWslNote, sessionId, timestamp: Date.now() });
+  }
+
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      if (isSemanticallyEmptyCapture(markdown) && !session?.sessionId) {
-        clearDraft();
-        return;
-      }
-      saveDraft({ markdown, showWslNote, sessionId: session?.sessionId, timestamp: Date.now() });
-    }, 500);
+    const timer = window.setTimeout(() => persistDraft(markdown, session?.sessionId), 500);
     return () => window.clearTimeout(timer);
+  // persistDraft reads showWslNote, which is listed.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markdown, showWslNote, session?.sessionId]);
 
   useEffect(() => {
@@ -351,7 +354,27 @@ function App() {
 
   async function hideDraft() {
     if (isTauriRuntime()) {
-      await getCurrentWindow().hide().catch((cause: unknown) => setError(`Could not hide capture: ${String(cause)}`));
+      await native.hideCaptureWindow().catch((cause: unknown) => setError(`Could not hide capture: ${String(cause)}`));
+    }
+  }
+
+  async function quitApp() {
+    if (!isTauriRuntime() || busy || !beginCaptureOperation()) return;
+    setBusy(true);
+    try {
+      // Stage an open diagram first so its latest edits survive the restart.
+      if (activeDiagram) {
+        if (!diagramFlush.current) throw new Error("Diagram editor is still loading. Wait for it before quitting.");
+        const artifact = await diagramFlush.current.flush();
+        rememberDiagramPreview(artifact.block, artifact.svg);
+      }
+      // Write the draft now rather than waiting for the debounce, so the last keystrokes are kept.
+      persistDraft(latestMarkdown.current, sessionRef.current?.sessionId);
+      await native.quitApp();
+    } catch (cause) {
+      setError(`Could not quit: ${String(cause)}`);
+      setBusy(false);
+      endCaptureOperation();
     }
   }
 
@@ -392,6 +415,26 @@ function App() {
     }
   }
 
+  async function continueWithoutCopying() {
+    if (!pendingCopyPath || busy || !beginCaptureOperation()) return;
+    const savedPath = pendingCopyPath;
+    setBusy(true);
+    try {
+      await native.dismissPendingCopy(savedPath);
+      // The committed draft is cleared, not saved again; the next save is a new capture.
+      resetAfterCommit();
+      setRecoveryBlocked(false);
+      setStatus("ready");
+      setMessage(`Capture stays saved at ${savedPath}, not copied. Started a fresh capture.`);
+      setError(null);
+    } catch (cause) {
+      setError(`Could not clear the pending copy. Your saved capture remains at ${savedPath}. ${String(cause)}`);
+    } finally {
+      setBusy(false);
+      endCaptureOperation();
+    }
+  }
+
   async function save(archive: boolean) {
     if (!runtimeResolved) {
       setMessage("Capture is still restoring its previous state. Try again in a moment.");
@@ -399,7 +442,7 @@ function App() {
     }
     if (busy || saveInFlight.current || !beginCaptureOperation()) return;
     if (pendingCopyPath) {
-      setMessage("This capture is already saved; use Retry copy instead of saving it again.");
+      setMessage("This capture is already saved; use Retry copy, or Continue without copying to start a new one.");
       endCaptureOperation();
       return;
     }
@@ -470,7 +513,7 @@ function App() {
       </section>
 
       {error && <section className="error-card" role="alert"><strong>Needs attention</strong><p>{error}</p><button onClick={() => setError(null)}>Dismiss <kbd>Esc</kbd></button></section>}
-      {pendingCopyPath && <section className="error-card retry-card" role="status"><strong>Saved, not copied</strong><p>Committed at <code>{pendingCopyPath}</code>. Copy it without saving again.</p><button className="primary-button" disabled={busy} onClick={() => void retryCopy()}>Retry copy</button></section>}
+      {pendingCopyPath && <section className="error-card retry-card" role="status"><strong>Saved, not copied</strong><p>Committed at <code>{pendingCopyPath}</code>. Copy it without saving again.</p><button className="primary-button" disabled={busy} onClick={() => void retryCopy()}>Retry copy</button><button className="quiet-button" disabled={busy} onClick={() => void continueWithoutCopying()}>Continue without copying</button></section>}
       <p className="capture-message" aria-live="polite">{message}</p>
 
       {activeDiagram ? <section className="diagram-workspace" aria-label="Embedded diagram editor">
@@ -491,7 +534,7 @@ function App() {
         <label>Global hotkey<select value={hotkey} onChange={(event) => setHotkey(event.currentTarget.value)}>{HOTKEY_CHOICES.map((choice) => <option key={choice}>{choice}</option>)}</select></label>
         <button className="quiet-button" disabled={busy} onClick={() => void applyHotkey()}>Apply hotkey</button>
         <small>Enabled by default on Windows. WSL readers translate <code>C:\\…</code> to <code>/mnt/c/…</code>.</small>
-        <div className="dialog-actions"><button className="quiet-button" onClick={() => setSettingsOpen(false)}>Cancel <kbd>Esc</kbd></button><button className="primary-button" disabled={busy} onClick={() => void applySettings()}>Use this folder</button></div>
+        <div className="dialog-actions"><button className="quiet-button quit-button" disabled={busy} title="Unsaved text is kept and restored on the next launch." onClick={() => void quitApp()}>Quit app</button><button className="quiet-button" onClick={() => setSettingsOpen(false)}>Cancel <kbd>Esc</kbd></button><button className="primary-button" disabled={busy} onClick={() => void applySettings()}>Use this folder</button></div>
       </section></div>}
     </main>
   );

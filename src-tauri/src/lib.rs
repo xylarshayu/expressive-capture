@@ -259,9 +259,26 @@ fn copy_native_path(path: &Path) -> bool {
     clipboard_win::set_clipboard_string(&native_path(path)).is_ok()
 }
 
+// One clipboard handle lives for the whole process. On X11 the owning process
+// serves the clipboard contents, so a handle dropped after each copy could take
+// the copied path with it.
 #[cfg(all(feature = "desktop", not(target_os = "windows")))]
-fn copy_native_path(_: &Path) -> bool {
-    false
+fn copy_native_path(path: &Path) -> bool {
+    static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+    let Ok(mut clipboard) = CLIPBOARD.lock() else {
+        return false;
+    };
+    if clipboard.is_none() {
+        *clipboard = arboard::Clipboard::new().ok();
+    }
+    let copied = clipboard
+        .as_mut()
+        .is_some_and(|handle| handle.set_text(native_path(path)).is_ok());
+    if !copied {
+        // Open a fresh handle on the next attempt, so Retry copy can recover.
+        *clipboard = None;
+    }
+    copied
 }
 
 fn prepare_capture_root(path: &str) -> Result<PathBuf, String> {
@@ -633,6 +650,29 @@ fn show_capture_window(app: &AppHandle) {
     }
 }
 
+// The capability grants `core:default`, which does not include window hiding.
+// Hiding goes through this command so the web view never controls the window
+// directly.
+#[cfg(feature = "desktop")]
+#[tauri::command]
+fn hide_capture_window(app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| command_error("capture window is not available"))?;
+    window
+        .hide()
+        .map_err(|error| command_error(format!("cannot hide capture window: {error}")))
+}
+
+// The window is always on top, has no taskbar entry and hides on close, so this
+// is the explicit way to end the process. Unsaved Markdown stays in WebView
+// local storage and staged attachments stay on disk for the next launch.
+#[cfg(feature = "desktop")]
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 fn configure_capture_root(root: String, state: State<'_, CaptureState>) -> Result<String, String> {
@@ -783,6 +823,24 @@ fn resume_capture(
     })
 }
 
+// Pasted images are accepted as PNG, JPEG or WebP, the formats the editor
+// advertises, and identified by their content, not by the clipboard MIME type.
+#[cfg(feature = "desktop")]
+fn accepted_image_format(bytes: &[u8]) -> Result<ImageFormat, String> {
+    match image::guess_format(bytes) {
+        Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) => Ok(format),
+        Ok(ImageFormat::Gif) => Err(command_error(
+            "GIF images are not accepted; paste a static image",
+        )),
+        Ok(_) => Err(command_error(
+            "only PNG, JPEG, and WebP images are accepted",
+        )),
+        Err(_) => Err(command_error(
+            "clipboard content is not a supported encoded image",
+        )),
+    }
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 fn stage_image(
@@ -793,14 +851,9 @@ fn stage_image(
     if bytes.is_empty() || bytes.len() > 50 * 1024 * 1024 {
         return Err(command_error("image must be between 1 byte and 50 MiB"));
     }
-    if image::guess_format(&bytes).ok() == Some(ImageFormat::Gif) {
-        return Err(command_error(
-            "GIF images are not accepted; paste a static image",
-        ));
-    }
-    let reader = ImageReader::new(Cursor::new(&bytes))
-        .with_guessed_format()
-        .map_err(|_| command_error("clipboard content is not a supported encoded image"))?;
+    let format = accepted_image_format(&bytes)?;
+    let mut reader = ImageReader::new(Cursor::new(&bytes));
+    reader.set_format(format);
     let (width, height) = reader
         .into_dimensions()
         .map_err(|_| command_error("clipboard content is not a supported encoded image"))?;
@@ -809,7 +862,7 @@ fn stage_image(
             "image dimensions must be non-zero and at most 24 megapixels",
         ));
     }
-    let image = image::load_from_memory(&bytes)
+    let image = image::load_from_memory_with_format(&bytes, format)
         .map_err(|_| command_error("clipboard content is not a supported encoded image"))?;
     let mut sessions = state
         .sessions
@@ -1114,7 +1167,6 @@ fn finalize_capture(
                 )));
             }
         }
-        sync_directory(&root)?;
         Ok(())
     })();
     if result.is_err() {
@@ -1129,6 +1181,11 @@ fn finalize_capture(
         let _ = persist_preferences(&state);
     }
     result?;
+    // The capture is published and every file in it was synced before the rename.
+    // Failing here would report an error for a capture that exists, drop its
+    // journal entry, and leave a retry that cannot publish again, so syncing the
+    // root's entry for the new folder is best effort.
+    let _ = sync_directory(&root);
     state
         .sessions
         .lock()
@@ -1268,6 +1325,41 @@ fn retry_copy(path: String, state: State<'_, CaptureState>) -> Result<RetryCopyR
         copied_path: path,
         clipboard_copied,
     })
+}
+
+// Forget a committed-but-not-copied path without copying it. The capture stays on
+// disk untouched. Its session was consumed when it was published, so clearing the
+// marker cannot cause the same draft to be written a second time.
+#[cfg(feature = "desktop")]
+fn clear_pending_copy(state: &CaptureState, path: &str) -> Result<(), String> {
+    {
+        let mut pending = state
+            .pending_copy_path
+            .lock()
+            .map_err(|_| command_error("capture state lock poisoned"))?;
+        if pending.as_deref() != Some(path) {
+            return Err(command_error(
+                "path was not committed by this application session",
+            ));
+        }
+        *pending = None;
+    }
+    if let Err(error) = persist_preferences(state) {
+        // Keep memory and the persisted file in agreement: the marker stays until
+        // its removal is durable.
+        *state
+            .pending_copy_path
+            .lock()
+            .map_err(|_| command_error("capture state lock poisoned"))? = Some(path.to_owned());
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "desktop")]
+#[tauri::command]
+fn dismiss_pending_copy(path: String, state: State<'_, CaptureState>) -> Result<(), String> {
+    clear_pending_copy(&state, &path)
 }
 
 #[cfg(feature = "desktop")]
@@ -1426,7 +1518,10 @@ pub fn run() {
             finalize_capture,
             abort_capture,
             get_runtime_status,
-            retry_copy
+            retry_copy,
+            dismiss_pending_copy,
+            hide_capture_window,
+            quit_app
         ])
         .run(tauri::generate_context!())
         .expect("error while running Expressive Capture");
@@ -1689,6 +1784,109 @@ mod tests {
             );
         }
         assert!(validate_svg_preview(external_excalidraw_fonts).is_err());
+    }
+
+    #[cfg(feature = "desktop")]
+    fn state_with_pending_copy(config_path: PathBuf, root: PathBuf, pending: &str) -> CaptureState {
+        CaptureState {
+            root: Mutex::new(Some(root)),
+            pending_copy_path: Mutex::new(Some(pending.to_owned())),
+            config_path,
+            ..Default::default()
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn dismissing_a_pending_copy_clears_memory_and_preferences_and_keeps_the_capture() {
+        let temp = tempdir().unwrap();
+        let root =
+            prepare_capture_storage(&temp.path().join("captures").to_string_lossy()).unwrap();
+        let capture = root.join("1-capture-0123abcd");
+        fs::create_dir(&capture).unwrap();
+        let document = capture.join("1-capture-0123abcd.md");
+        fs::write(&document, b"# Saved").unwrap();
+        let pending = native_path(&document);
+        let config_path = temp.path().join("preferences.json");
+        let state = state_with_pending_copy(config_path.clone(), root, &pending);
+        persist_preferences(&state).unwrap();
+        assert_eq!(
+            read_persisted_config(&config_path)
+                .unwrap()
+                .pending_copy_path
+                .as_deref(),
+            Some(pending.as_str())
+        );
+
+        clear_pending_copy(&state, &pending).unwrap();
+
+        assert!(state.pending_copy_path.lock().unwrap().is_none());
+        assert!(read_persisted_config(&config_path)
+            .unwrap()
+            .pending_copy_path
+            .is_none());
+        assert_eq!(fs::read(&document).unwrap(), b"# Saved");
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn dismissing_refuses_a_path_that_is_not_pending() {
+        let temp = tempdir().unwrap();
+        let root =
+            prepare_capture_storage(&temp.path().join("captures").to_string_lossy()).unwrap();
+        let state = state_with_pending_copy(temp.path().join("preferences.json"), root, "/a.md");
+        assert!(clear_pending_copy(&state, "/b.md").is_err());
+        assert_eq!(
+            state.pending_copy_path.lock().unwrap().as_deref(),
+            Some("/a.md")
+        );
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn dismissing_keeps_the_pending_copy_when_preferences_cannot_be_written() {
+        let temp = tempdir().unwrap();
+        let root =
+            prepare_capture_storage(&temp.path().join("captures").to_string_lossy()).unwrap();
+        let unwritable = temp
+            .path()
+            .join("missing-directory")
+            .join("preferences.json");
+        let state = state_with_pending_copy(unwritable, root, "/a.md");
+        assert!(clear_pending_copy(&state, "/a.md").is_err());
+        assert_eq!(
+            state.pending_copy_path.lock().unwrap().as_deref(),
+            Some("/a.md")
+        );
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn pasted_images_are_limited_to_png_jpeg_and_webp() {
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(1, 1)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        assert_eq!(
+            accepted_image_format(png.get_ref()).unwrap(),
+            ImageFormat::Png
+        );
+        assert_eq!(
+            accepted_image_format(&[0xff, 0xd8, 0xff, 0xe0]).unwrap(),
+            ImageFormat::Jpeg
+        );
+        assert_eq!(
+            accepted_image_format(b"RIFF\0\0\0\0WEBPVP8 ").unwrap(),
+            ImageFormat::WebP
+        );
+
+        let bmp = accepted_image_format(b"BM\0\0\0\0").unwrap_err();
+        assert!(bmp.contains("only PNG, JPEG, and WebP"), "{bmp}");
+        let ico = accepted_image_format(&[0, 0, 1, 0, 1, 0]).unwrap_err();
+        assert!(ico.contains("only PNG, JPEG, and WebP"), "{ico}");
+        let gif = accepted_image_format(b"GIF89a").unwrap_err();
+        assert!(gif.contains("GIF"), "{gif}");
+        assert!(accepted_image_format(b"not an image").is_err());
     }
 
     #[test]

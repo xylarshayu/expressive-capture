@@ -6,7 +6,7 @@
 | Global shortcut | Release-blocking verification | Experimental | Experimental; compositor-dependent |
 | Window summon/focus | Release-blocking verification | Experimental; permission-sensitive | Experimental; Wayland varies |
 | Clipboard image ingestion | Release-blocking verification | Experimental | Experimental |
-| Native path copy | Release-blocking verification | Experimental | Experimental |
+| Native path copy | Release-blocking verification | Experimental; `arboard`, not yet run | Experimental; `arboard` over X11 (Wayland through XWayland), not yet run |
 | Installer/signing | NSIS/MSI planned | Not yet verified | Not yet verified |
 
 “Designed” is not a claim of real-machine verification. Before a public release, record the exact OS,

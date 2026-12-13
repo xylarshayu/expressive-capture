@@ -195,10 +195,8 @@ kbd {
 
 .error-card p { margin: 5px 0 11px; }
 
-.error-card button {
-  padding: 5px 8px;
-  background: transparent;
-}
+.error-card button { padding: 5px 8px; }
+.error-card button:not(.primary-button) { background: transparent; }
 
 .markdown-editor {
   min-height: 360px;
@@ -330,6 +328,7 @@ kbd {
   background: #11110f;
 }
 
+.retry-card .quiet-button { margin-left: 6px; }
 .diagram-toolbar .quiet-button { padding: 5px 8px; }
 
 .modal-backdrop {
@@ -391,6 +390,7 @@ kbd {
 .settings-card small { color: #929189; }
 
 .dialog-actions { margin-top: 22px; }
+.dialog-actions .quit-button { margin-right: auto; }
 
 @media (max-width: 720px) {
   .capture-shell { padding-top: 16px; }
