@@ -823,6 +823,24 @@ fn resume_capture(
     })
 }
 
+// Pasted images are accepted as PNG, JPEG or WebP, the formats the editor
+// advertises, and identified by their content, not by the clipboard MIME type.
+#[cfg(feature = "desktop")]
+fn accepted_image_format(bytes: &[u8]) -> Result<ImageFormat, String> {
+    match image::guess_format(bytes) {
+        Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) => Ok(format),
+        Ok(ImageFormat::Gif) => Err(command_error(
+            "GIF images are not accepted; paste a static image",
+        )),
+        Ok(_) => Err(command_error(
+            "only PNG, JPEG, and WebP images are accepted",
+        )),
+        Err(_) => Err(command_error(
+            "clipboard content is not a supported encoded image",
+        )),
+    }
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 fn stage_image(
@@ -833,14 +851,9 @@ fn stage_image(
     if bytes.is_empty() || bytes.len() > 50 * 1024 * 1024 {
         return Err(command_error("image must be between 1 byte and 50 MiB"));
     }
-    if image::guess_format(&bytes).ok() == Some(ImageFormat::Gif) {
-        return Err(command_error(
-            "GIF images are not accepted; paste a static image",
-        ));
-    }
-    let reader = ImageReader::new(Cursor::new(&bytes))
-        .with_guessed_format()
-        .map_err(|_| command_error("clipboard content is not a supported encoded image"))?;
+    let format = accepted_image_format(&bytes)?;
+    let mut reader = ImageReader::new(Cursor::new(&bytes));
+    reader.set_format(format);
     let (width, height) = reader
         .into_dimensions()
         .map_err(|_| command_error("clipboard content is not a supported encoded image"))?;
@@ -849,7 +862,7 @@ fn stage_image(
             "image dimensions must be non-zero and at most 24 megapixels",
         ));
     }
-    let image = image::load_from_memory(&bytes)
+    let image = image::load_from_memory_with_format(&bytes, format)
         .map_err(|_| command_error("clipboard content is not a supported encoded image"))?;
     let mut sessions = state
         .sessions
@@ -1845,6 +1858,35 @@ mod tests {
             state.pending_copy_path.lock().unwrap().as_deref(),
             Some("/a.md")
         );
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn pasted_images_are_limited_to_png_jpeg_and_webp() {
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(1, 1)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        assert_eq!(
+            accepted_image_format(png.get_ref()).unwrap(),
+            ImageFormat::Png
+        );
+        assert_eq!(
+            accepted_image_format(&[0xff, 0xd8, 0xff, 0xe0]).unwrap(),
+            ImageFormat::Jpeg
+        );
+        assert_eq!(
+            accepted_image_format(b"RIFF\0\0\0\0WEBPVP8 ").unwrap(),
+            ImageFormat::WebP
+        );
+
+        let bmp = accepted_image_format(b"BM\0\0\0\0").unwrap_err();
+        assert!(bmp.contains("only PNG, JPEG, and WebP"), "{bmp}");
+        let ico = accepted_image_format(&[0, 0, 1, 0, 1, 0]).unwrap_err();
+        assert!(ico.contains("only PNG, JPEG, and WebP"), "{ico}");
+        let gif = accepted_image_format(b"GIF89a").unwrap_err();
+        assert!(gif.contains("GIF"), "{gif}");
+        assert!(accepted_image_format(b"not an image").is_err());
     }
 
     #[test]
