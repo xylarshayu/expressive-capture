@@ -195,10 +195,8 @@ kbd {
 
 .error-card p { margin: 5px 0 11px; }
 
-.error-card button {
-  padding: 5px 8px;
-  background: transparent;
-}
+.error-card button { padding: 5px 8px; }
+.error-card button:not(.primary-button) { background: transparent; }
 
 .markdown-editor {
   min-height: 360px;
